@@ -33,7 +33,13 @@ GITHUB_APP_PRIVATE_KEY_PATH=/home/you/.ssh/my-app.private-key.pem
 EOF
 ```
 
-If the App is installed on **more than one account** (org or user), also say which installation this host should use — otherwise token generation fails and lists the choices instead of guessing:
+`install.sh` pins which App installation this host uses by appending `GITHUB_APP_OWNER=<login>` to that file (via `select-installation.sh`):
+
+- **one installation**: pinned automatically, so a later install on a second org can't silently switch accounts;
+- **several installations**: you get a numbered prompt, or, without a terminal (bots, CI), pass it in: `./install.sh --owner my-org` (or `GITHUB_APP_OWNER=my-org ./install.sh`). Without either, install stops and lists the choices;
+- **already pinned**: left alone; re-running `install.sh` is safe. An `--owner` that contradicts the pinned value is refused rather than overwritten.
+
+Existing hosts: just re-run `install.sh` (with `--owner` if needed). You can also set it by hand; token generation fails and lists the choices instead of guessing when the App is on several accounts and nothing is set:
 
 ```bash
 GITHUB_APP_OWNER=my-org              # account login (case-insensitive), or
@@ -42,7 +48,7 @@ GITHUB_APP_INSTALLATION_ID=12345678  # an explicit installation id
 
 If both are set they must agree. `GITHUB_INSTALLATION_ID` in the config file is accepted as an older alias for `GITHUB_APP_INSTALLATION_ID`; the same name inherited from the environment is ignored, because it is the tool's own output (persisted in `~/.github_env`) and would pin whatever was picked last time.
 
-`install.sh` lays down the binaries and the timer regardless, so you can install first and fill in the config afterwards.
+`install.sh` lays down the binaries and the timer regardless, so you can install first and fill in the config afterwards (then re-run it so the installation gets pinned).
 
 ## How it works
 

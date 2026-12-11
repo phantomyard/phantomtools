@@ -194,6 +194,75 @@ else
     ko "env file was rewritten"
 fi
 
+SELECT_SH="$REPO_ROOT/github-app-auth/select-installation.sh"
+# Run select-installation.sh without a terminal; stdout+stderr to $TMP_DIR/err.
+run_select() {
+    (
+        unset GITHUB_APP_ID GITHUB_APP_PRIVATE_KEY_PATH GITHUB_APP_OWNER \
+            GITHUB_APP_INSTALLATION_ID GITHUB_INSTALLATION_ID
+        bash "$SELECT_SH" "$@" </dev/null
+    ) >"$TMP_DIR/err" 2>&1
+}
+pinned() { grep -qx "GITHUB_APP_OWNER=$1" "$CONFIG"; }
+owner_lines() { grep -c '^GITHUB_APP_OWNER=' "$CONFIG" || true; }
+
+echo "Test 15: install pins the only installation"
+reset "$ONE"
+if run_select && pinned hrorganizer && no_exchange; then ok "pinned hrorganizer"; else ko "$(cat "$TMP_DIR/err"; cat "$CONFIG")"; fi
+
+echo "Test 16: install with several installations and no terminal -> exit 2, config untouched"
+reset "$TWO"
+run_select && rc=0 || rc=$?
+if [[ $rc -eq 2 ]] && [[ $(owner_lines) -eq 0 ]] && grep -q "hrorganizer-com (id 111)" "$TMP_DIR/err" \
+    && grep -q -- "--owner" "$TMP_DIR/err"; then
+    ok "refused, listed choices, pointed at --owner"
+else
+    ko "rc=$rc: $(cat "$TMP_DIR/err")"
+fi
+
+echo "Test 17: --owner picks one, written with the canonical login"
+reset "$TWO"
+if run_select --owner HRORGANIZER && pinned hrorganizer && [[ $(owner_lines) -eq 1 ]]; then
+    ok "pinned hrorganizer"
+else
+    ko "$(cat "$TMP_DIR/err"; cat "$CONFIG")"
+fi
+if out=$(run_token) && [[ "$out" == 222 ]]; then ok "token script then uses 222"; else ko "got '$out': $(cat "$TMP_DIR/err")"; fi
+
+echo "Test 18: --owner not among the installations -> error, config untouched"
+reset "$TWO"
+if run_select --owner nope; then ko "unknown owner accepted"
+elif [[ $(owner_lines) -eq 0 ]] && grep -q "not installed on 'nope'" "$TMP_DIR/err"; then ok "refused"
+else ko "$(cat "$TMP_DIR/err")"; fi
+
+echo "Test 19: already pinned -> left alone (re-running install.sh is idempotent)"
+reset "$TWO" "GITHUB_APP_OWNER=hrorganizer"
+if run_select && [[ $(owner_lines) -eq 1 ]] && [[ ! -s "$CURL_LOG" ]]; then ok "no change, no API call"; else ko "$(cat "$TMP_DIR/err")"; fi
+reset "$TWO" "GITHUB_INSTALLATION_ID=222"
+if run_select && [[ $(owner_lines) -eq 0 ]]; then ok "legacy id respected"; else ko "$(cat "$TMP_DIR/err")"; fi
+
+echo "Test 20: --owner conflicting with the pinned owner -> error, file unchanged"
+reset "$TWO" "GITHUB_APP_OWNER=hrorganizer"
+cp "$CONFIG" "$TMP_DIR/before"
+if run_select --owner hrorganizer-com; then ko "silently switched owner"
+elif cmp -s "$CONFIG" "$TMP_DIR/before" && grep -q "already pins" "$TMP_DIR/err"; then ok "refused"
+else ko "$(cat "$TMP_DIR/err")"; fi
+
+echo "Test 21: config without trailing newline still gets a clean line"
+reset "$ONE"
+printf 'FOO=bar' >> "$CONFIG"
+if run_select && grep -qx "FOO=bar" "$CONFIG" && pinned hrorganizer; then ok "appended on a new line"; else ko "$(cat "$CONFIG")"; fi
+
+echo "Test 22: no installations -> warning, nothing pinned, exit 0"
+reset '[]'
+if run_select && [[ $(owner_lines) -eq 0 ]] && grep -q "not installed on any account" "$TMP_DIR/err"; then ok "warned"; else ko "$(cat "$TMP_DIR/err")"; fi
+
+echo "Test 23: API error while listing -> error, nothing pinned"
+reset '{"message":"Bad credentials"}'
+if run_select; then ko "accepted an error response"
+elif [[ $(owner_lines) -eq 0 ]] && grep -q "Bad credentials" "$TMP_DIR/err"; then ok "reported"
+else ko "$(cat "$TMP_DIR/err")"; fi
+
 echo
 echo "Results: $pass passed, $fail failed"
 [[ $fail -eq 0 ]]

@@ -85,6 +85,25 @@ installations=$(curl -sS -H "Authorization: Bearer $JWT" \
     -H "X-GitHub-Api-Version: 2022-11-28" \
     "https://api.github.com/app/installations?per_page=100")
 
+# Listing mode (used by select-installation.sh at install time): print one
+# "<id>\t<login>" line per installation and stop before choosing one.
+if [[ -n "${GAA_LIST_INSTALLATIONS:-}" ]]; then
+    python3 -c '
+import json, sys
+raw = sys.stdin.read()
+try:
+    data = json.loads(raw)
+except ValueError:
+    data = None
+if not isinstance(data, list):
+    print("ERROR: Unexpected response from /app/installations: " + raw[:500], file=sys.stderr)
+    sys.exit(1)
+for i in data:
+    print("%s\t%s" % (i.get("id"), (i.get("account") or {}).get("login") or "?"))
+' <<<"$installations" || return 1
+    return 0
+fi
+
 # Never guess: an App installed on several accounts used to get whichever
 # installation the API listed first, and that order isn't stable.
 if ! INSTALL_ID=$(GAA_WANT_ID="$_gaa_want_id" GAA_WANT_OWNER="$_gaa_want_owner" \
