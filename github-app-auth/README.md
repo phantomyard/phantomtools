@@ -33,6 +33,15 @@ GITHUB_APP_PRIVATE_KEY_PATH=/home/you/.ssh/my-app.private-key.pem
 EOF
 ```
 
+If the App is installed on **more than one account** (org or user), also say which installation this host should use — otherwise token generation fails and lists the choices instead of guessing:
+
+```bash
+GITHUB_APP_OWNER=my-org              # account login (case-insensitive), or
+GITHUB_APP_INSTALLATION_ID=12345678  # an explicit installation id
+```
+
+If both are set they must agree. `GITHUB_INSTALLATION_ID` in the config file is accepted as an older alias for `GITHUB_APP_INSTALLATION_ID`; the same name inherited from the environment is ignored, because it is the tool's own output (persisted in `~/.github_env`) and would pin whatever was picked last time.
+
 `install.sh` lays down the binaries and the timer regardless, so you can install first and fill in the config afterwards.
 
 ## How it works
@@ -72,7 +81,7 @@ github-token.sh  (JWT → installation token)
 | `bin/create-pr-as-app` | Open a pull request via the REST API with the App identity |
 | `bin/github-app-auth` | Control & diagnostics: `list` (discover commands), `doctor` (health checks with fixes), `refresh` (force a token refresh) |
 | `bin/git-credential-github-app` | Git credential helper reading `~/.github_env` |
-| `bin/github-token.sh` | Generates JWT, finds installation ID, exchanges for access token |
+| `bin/github-token.sh` | Generates JWT, selects the installation (see `GITHUB_APP_OWNER`), exchanges for access token |
 | `bin/refresh-github-env.sh` | Timer wrapper that refreshes `~/.github_env` |
 | `systemd/github-app-auth-refresh.timer` | systemd user timer |
 | `systemd/github-app-auth-refresh.service` | systemd oneshot service |

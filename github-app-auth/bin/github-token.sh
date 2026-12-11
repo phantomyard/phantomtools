@@ -8,19 +8,50 @@
 #   GITHUB_APP_ID
 #   GITHUB_APP_PRIVATE_KEY_PATH
 #
+# Installation selection (needed when the App is installed on more than one
+# account; env or config file):
+#   GITHUB_APP_OWNER            account login to use, e.g. "my-org"
+#   GITHUB_APP_INSTALLATION_ID  explicit installation id
+# A GITHUB_INSTALLATION_ID line in the config file is accepted as a legacy
+# alias for GITHUB_APP_INSTALLATION_ID. GITHUB_INSTALLATION_ID inherited from
+# the environment is NOT trusted as input: it is this script's own output
+# (persisted to ~/.github_env), so trusting it would pin a previous pick.
+#
 # Requirements: openssl, python3, curl
 # =============================================================================
 set -euo pipefail
 
+_gaa_config="$HOME/.config/github-app-auth/config"
+
 # Load config file if env vars are not already set
 if [[ -z "${GITHUB_APP_ID:-}" || -z "${GITHUB_APP_PRIVATE_KEY_PATH:-}" ]]; then
-    if [[ -f "$HOME/.config/github-app-auth/config" ]]; then
+    if [[ -f "$_gaa_config" ]]; then
         set -a
         # shellcheck source=/dev/null
-        source "$HOME/.config/github-app-auth/config"
+        source "$_gaa_config"
         set +a
     fi
 fi
+
+# Read one variable as set by the config file alone, in a subshell, so the
+# installation selection is honoured even when the block above skipped the
+# config, and so an inherited value of the same name can't leak through.
+_gaa_config_get() {
+    [[ -f "$_gaa_config" ]] || return 0
+    (
+        unset "$1"
+        set +u
+        # shellcheck source=/dev/null
+        source "$_gaa_config" >/dev/null 2>&1
+        printf '%s' "${!1:-}"
+    )
+}
+
+_gaa_want_id="${GITHUB_APP_INSTALLATION_ID:-$(_gaa_config_get GITHUB_APP_INSTALLATION_ID)}"
+if [[ -z "$_gaa_want_id" ]]; then
+    _gaa_want_id="$(_gaa_config_get GITHUB_INSTALLATION_ID)"
+fi
+_gaa_want_owner="${GITHUB_APP_OWNER:-$(_gaa_config_get GITHUB_APP_OWNER)}"
 
 : "${GITHUB_APP_ID:?GITHUB_APP_ID is not set}"
 : "${GITHUB_APP_PRIVATE_KEY_PATH:?GITHUB_APP_PRIVATE_KEY_PATH is not set}"
@@ -52,18 +83,57 @@ JWT="${signing_input}.${signature}"
 installations=$(curl -sS -H "Authorization: Bearer $JWT" \
     -H "Accept: application/vnd.github+json" \
     -H "X-GitHub-Api-Version: 2022-11-28" \
-    "https://api.github.com/app/installations")
+    "https://api.github.com/app/installations?per_page=100")
 
-# Try jq first, fallback to python3
-if command -v jq >/dev/null 2>&1; then
-    INSTALL_ID=$(echo "$installations" | jq -r '.[0].id // empty')
-else
-    INSTALL_ID=$(python3 -c "import sys,json; d=json.load(sys.stdin); print(d[0]['id'] if d else '')" <<<"$installations")
-fi
+# Never guess: an App installed on several accounts used to get whichever
+# installation the API listed first, and that order isn't stable.
+if ! INSTALL_ID=$(GAA_WANT_ID="$_gaa_want_id" GAA_WANT_OWNER="$_gaa_want_owner" \
+    python3 -c '
+import json, os, sys
 
-if [[ -z "$INSTALL_ID" ]]; then
-    echo "ERROR: No GitHub App installation found" >&2
-    echo "Response: $installations" >&2
+def fail(msg):
+    print("ERROR: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+raw = sys.stdin.read()
+try:
+    data = json.loads(raw)
+except ValueError:
+    data = None
+if not isinstance(data, list):
+    fail("Unexpected response from /app/installations: " + raw[:500])
+
+def login(i):
+    return str((i.get("account") or {}).get("login") or "?")
+
+def available():
+    return ", ".join("%s (id %s)" % (login(i), i.get("id")) for i in data) or "none"
+
+want_id = os.environ.get("GAA_WANT_ID", "").strip()
+want_owner = os.environ.get("GAA_WANT_OWNER", "").strip()
+
+if want_id:
+    hits = [i for i in data if str(i.get("id")) == want_id]
+    if not hits:
+        fail("Installation id %s not found for this App. Available: %s" % (want_id, available()))
+    pick = hits[0]
+    if want_owner and login(pick).lower() != want_owner.lower():
+        fail("Installation id %s belongs to %s, not GITHUB_APP_OWNER=%s" % (want_id, login(pick), want_owner))
+elif want_owner:
+    hits = [i for i in data if login(i).lower() == want_owner.lower()]
+    if not hits:
+        fail("App is not installed on %s. Available: %s" % (want_owner, available()))
+    pick = hits[0]
+elif len(data) == 1:
+    pick = data[0]
+elif not data:
+    fail("No GitHub App installation found")
+else:
+    fail("App is installed on multiple accounts: %s. Set GITHUB_APP_OWNER "
+         "(or GITHUB_APP_INSTALLATION_ID) in ~/.config/github-app-auth/config "
+         "to choose one." % available())
+print(pick["id"])
+' <<<"$installations"); then
     return 1
 fi
 

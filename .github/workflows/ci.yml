@@ -84,6 +84,7 @@ jobs:
           bash github-app-auth/tests/test_guard_check.sh
           bash github-app-auth/tests/test_clone_wrapper.sh
           bash github-app-auth/tests/test_gh_wrapper.sh
+          bash github-app-auth/tests/test_github_token.sh
 
       - name: Lint (phantomdocs)
         working-directory: phantomdocs
