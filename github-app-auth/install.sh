@@ -99,7 +99,7 @@ if [[ $CREDS_OK -eq 1 ]]; then
     info "Selecting App installation..."
     _sel_args=()
     [[ -n "$OWNER_ARG" ]] && _sel_args=(--owner "$OWNER_ARG")
-    "$SCRIPT_DIR/select-installation.sh" "${_sel_args[@]+"${_sel_args[@]}"}" \
+    bash "$SCRIPT_DIR/select-installation.sh" "${_sel_args[@]+"${_sel_args[@]}"}" \
         || die "Could not select an App installation (see above)."
 fi
 
