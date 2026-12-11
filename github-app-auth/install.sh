@@ -19,6 +19,28 @@ die() { echo -e "${RED}ERROR:${NC} $*" >&2; exit 1; }
 info() { echo -e "${GREEN}→${NC} $*"; }
 warn() { echo -e "${YELLOW}⚠${NC} $*"; }
 
+usage() {
+    cat <<EOF
+Usage: install.sh [--owner <login>]
+
+  --owner <login>  GitHub org/user whose App installation this host uses.
+                   Needed when the App is installed on more than one account
+                   and install.sh runs without a terminal. Also read from
+                   GITHUB_APP_OWNER in the environment.
+EOF
+}
+
+# Taken before the config file is sourced, so it can only come from the caller.
+OWNER_ARG="${GITHUB_APP_OWNER:-}"
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --owner) OWNER_ARG="${2:-}"; [[ -n "$OWNER_ARG" ]] || die "--owner needs a value"; shift 2 ;;
+        --owner=*) OWNER_ARG="${1#--owner=}"; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; die "unknown argument: $1" ;;
+    esac
+done
+
 # --- Check prerequisites ---
 info "Checking prerequisites..."
 
@@ -68,6 +90,17 @@ check_credentials
 if [[ $CREDS_OK -eq 0 ]]; then
     warn "Credentials incomplete: $CREDS_REASON"
     warn "Continuing with binary + timer install; token test will be skipped."
+fi
+
+# --- Pin the App installation ---
+# github-token.sh won't guess when the App is installed on several accounts,
+# so record the choice now, before the refresh timer starts.
+if [[ $CREDS_OK -eq 1 ]]; then
+    info "Selecting App installation..."
+    _sel_args=()
+    [[ -n "$OWNER_ARG" ]] && _sel_args=(--owner "$OWNER_ARG")
+    bash "$SCRIPT_DIR/select-installation.sh" "${_sel_args[@]+"${_sel_args[@]}"}" \
+        || die "Could not select an App installation (see above)."
 fi
 
 # --- Symlink binaries ---
@@ -185,8 +218,9 @@ info "  git credential.helper set (scoped to https://github.com)"
 # --- Test token generation ---
 if [[ $CREDS_OK -eq 1 ]]; then
     info "Testing token generation..."
-    if ! "$LOCAL_BIN/refresh-github-env.sh" >/dev/null 2>&1; then
-        die "Token generation failed. Check your App ID, private key, and network."
+    if ! _tok_err=$("$LOCAL_BIN/refresh-github-env.sh" 2>&1 >/dev/null); then
+        echo "$_tok_err" >&2
+        die "Token generation failed. Check your App ID, private key, installation, and network."
     fi
     info "  Token generation OK"
 else
@@ -223,6 +257,8 @@ else
     echo "  1. Create $CONFIG_FILE with:"
     echo "       GITHUB_APP_ID=<your-app-id>"
     echo "       GITHUB_APP_PRIVATE_KEY_PATH=<path-to-private-key.pem>"
+    echo "     then re-run install.sh (add --owner <login> if the App is"
+    echo "     installed on more than one org) so the installation gets pinned."
     echo "  2. Verify token generation:"
     echo "       $LOCAL_BIN/refresh-github-env.sh"
     echo "  3. Start the refresh timer:"
